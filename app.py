@@ -199,6 +199,15 @@ def default_dossiers_bm() -> List[Dict[str, Any]]:
             "quasi_fp_cdc_ke": 150.0,
             "dette_bancaire_ke": 100.0,
             "valo_pre_money_ke": 1200.0,
+            # Bancabilité & Rendement investisseur
+            "dette_duree_ans": 7,
+            "taux_dette_pct": 4.5,
+            "garanties_banque": "Garantie Bpifrance / SIAGI + nantissement matériel + blocage CCA associés.",
+            "horizon_sortie_ans": 5,
+            "multiple_sortie_ebe": 6.5,
+            "rendement_annuel_pct": 4.0,
+            "mecanisme_rendement_sortie": "Sortie à 5 ans (cession industrielle ou rachat) + dividende prudent conditionné à la trésorerie et au respect des covenants.",
+            # Retraitements expert
             "decote_ca_expert_pct": 8.0,
             "recalage_achats_pts": 2.0,
             "recalage_mo_pts": 0.0,
@@ -247,6 +256,13 @@ def default_dossiers_bm() -> List[Dict[str, Any]]:
             "quasi_fp_cdc_ke": 250.0,
             "dette_bancaire_ke": 100.0,
             "valo_pre_money_ke": 600.0,
+            "dette_duree_ans": 7,
+            "taux_dette_pct": 3.5,
+            "garanties_banque": "Fonds de garantie France Active / CDC + convention d'occupation et aides aux postes sécurisées.",
+            "horizon_sortie_ans": 5,
+            "multiple_sortie_ebe": 5.0,
+            "rendement_annuel_pct": 2.5,
+            "mecanisme_rendement_sortie": "Rémunération plafonnée / encadrée ESS ou rachat de titres participatifs / OC selon pacte et statut coopératif.",
             "decote_ca_expert_pct": 10.0,
             "recalage_achats_pts": 0.0,
             "recalage_mo_pts": 2.0,
@@ -295,6 +311,13 @@ def default_dossiers_bm() -> List[Dict[str, Any]]:
             "quasi_fp_cdc_ke": 0.0,
             "dette_bancaire_ke": 300.0,
             "valo_pre_money_ke": 2500.0,
+            "dette_duree_ans": 6,
+            "taux_dette_pct": 4.5,
+            "garanties_banque": "Convention d'usage immobilière SCI + engagements d'apport investisseurs + délégation de créances OPCO.",
+            "horizon_sortie_ans": 5,
+            "multiple_sortie_ebe": 8.0,
+            "rendement_annuel_pct": 5.0,
+            "mecanisme_rendement_sortie": "Cession à un groupe d'enseignement supérieur ou fonds à impact à 5 ans + liquidation préférentielle et anti-dilution.",
             "decote_ca_expert_pct": 12.0,
             "recalage_achats_pts": 0.0,
             "recalage_mo_pts": 3.0,
@@ -396,6 +419,17 @@ def render_bandeau_bleu(dossier: Dict[str, Any], bilan: Optional[Dict[str, Any]]
     st.markdown(bandeau_html, unsafe_allow_html=True)
 
 
+def calculer_annuite_emprunt(capital_ke: float, taux_pct: float, duree_ans: int) -> float:
+    if capital_ke <= 0:
+        return 0.0
+    n = max(1, int(duree_ans))
+    r = max(0.0, float(taux_pct)) / 100.0
+    if r == 0.0:
+        return round(capital_ke / n, 1)
+    annuite = capital_ke * (r / (1.0 - ((1.0 + r) ** (-n))))
+    return round(annuite, 1)
+
+
 def calculer_bp_et_retraitements(dossier: Dict[str, Any]) -> Dict[str, Any]:
     prix_ke = float(dossier.get("prix_unitaire_ke", 10.0))
     chute_pct = float(dossier.get("taux_chute_pct", 0.0)) / 100.0
@@ -447,6 +481,7 @@ def calculer_bp_et_retraitements(dossier: Dict[str, Any]) -> Dict[str, Any]:
     )
     point_mort_bp_ke = round(charges_fixes_bp / taux_marge_sur_couts_var, 1)
 
+    # BP Retraité par l'Expert
     decote_exp = float(dossier.get("decote_ca_expert_pct", 0.0)) / 100.0
     ca_exp_a3 = round(ca_a3 * (1.0 - decote_exp), 1)
     ca_exp_safe = max(ca_exp_a3, 1.0)
@@ -464,6 +499,7 @@ def calculer_bp_et_retraitements(dossier: Dict[str, Any]) -> Dict[str, Any]:
     rn_exp_ke = round(avant_impot_exp - is_exp_ke, 1)
     bfr_exp_ke = round(ca_exp_a3 * (float(dossier.get("bfr_jours_expert", 45.0)) / 365.0), 1)
 
+    # Plan de financement & Cap Table (à l'entrée / tour de table)
     emplois_declares = round(
         float(dossier.get("capex_initial_ke", 0.0))
         + float(dossier.get("perte_amorcage_ke", 0.0))
@@ -488,8 +524,36 @@ def calculer_bp_et_retraitements(dossier: Dict[str, Any]) -> Dict[str, Any]:
 
     pre_money = max(0.0, float(dossier.get("valo_pre_money_ke", 1000.0)))
     inv_equity = max(0.0, float(dossier.get("apport_investisseurs_ke", 0.0)))
-    post_money = round(pre_money + inv_equity, 1)
-    part_investisseur_pct = round((inv_equity / post_money) * 100.0, 2) if post_money > 0 else 0.0
+    post_money_entree = round(pre_money + inv_equity, 1)
+    part_investisseur_pct = round((inv_equity / post_money_entree) * 100.0, 2) if post_money_entree > 0 else 0.0
+
+    # Bancabilité (couverture du service de la dette par l'EBE retraité)
+    dette_bancaire = max(0.0, float(dossier.get("dette_bancaire_ke", 0.0)))
+    dette_duree = max(1, int(dossier.get("dette_duree_ans", 7)))
+    taux_dette = max(0.0, float(dossier.get("taux_dette_pct", 4.5)))
+    annuite_dette_ke = calculer_annuite_emprunt(dette_bancaire, taux_dette, dette_duree)
+    couverture_dette_exp = round(ebe_exp_ke / annuite_dette_ke, 2) if annuite_dette_ke > 0 else 9.9
+
+    # Rendement & sortie investisseur privé à l'horizon choisi
+    horizon_sortie = max(1, int(dossier.get("horizon_sortie_ans", 5)))
+    mult_ebe = max(1.0, float(dossier.get("multiple_sortie_ebe", 6.0)))
+    dette_nette_estimee = max(0.0, dette_bancaire * 0.55)
+    # Valeur de sortie prudente basée sur l'EBE retraité x multiple (ou plancher pré-money si EBE négatif)
+    valo_sortie_ke = round(max(pre_money * 0.8, ebe_exp_ke * mult_ebe - dette_nette_estimee), 1) if ebe_exp_ke > 0 else round(pre_money * 0.7, 1)
+
+    if inv_equity > 0:
+        part_frac = part_investisseur_pct / 100.0
+        valeur_part_sortie_ke = round(valo_sortie_ke * part_frac, 1)
+        rendement_annuel_frac = max(0.0, float(dossier.get("rendement_annuel_pct", 0.0))) / 100.0
+        flux_annuels_inv = inv_equity * rendement_annuel_frac * horizon_sortie
+        retour_total_inv_ke = round(valeur_part_sortie_ke + flux_annuels_inv, 1)
+        multiple_inv = round(retour_total_inv_ke / inv_equity, 2)
+        tri_estime_pct = round(((multiple_inv ** (1.0 / horizon_sortie)) - 1.0) * 100.0, 1) if multiple_inv > 0 else -100.0
+    else:
+        valeur_part_sortie_ke = 0.0
+        retour_total_inv_ke = 0.0
+        multiple_inv = 0.0
+        tri_estime_pct = 0.0
 
     return {
         "ca_a1": ca_a1,
@@ -522,8 +586,16 @@ def calculer_bp_et_retraitements(dossier: Dict[str, Any]) -> Dict[str, Any]:
         "ecart_financement_bp": ecart_financement_bp,
         "ecart_financement_exp": ecart_financement_exp,
         "pre_money": pre_money,
-        "post_money": post_money,
+        "post_money": post_money_entree,
         "part_investisseur_pct": part_investisseur_pct,
+        "annuite_dette_ke": annuite_dette_ke,
+        "couverture_dette_exp": couverture_dette_exp,
+        "horizon_sortie_ans": horizon_sortie,
+        "valo_sortie_ke": valo_sortie_ke,
+        "valeur_part_sortie_ke": valeur_part_sortie_ke,
+        "retour_total_inv_ke": retour_total_inv_ke,
+        "multiple_inv": multiple_inv,
+        "tri_estime_pct": tri_estime_pct,
     }
 
 
@@ -668,6 +740,28 @@ def controler_realisme_sectoriel(dossier: Dict[str, Any], calc: Dict[str, Any]) 
         "Cycle d'exploitation très consommateur de trésorerie.",
     )
 
+    # Contrôle bancabilité (couverture annuité emprunt par EBE retraité)
+    if float(dossier.get("dette_bancaire_ke", 0.0)) > 0:
+        if calc["couverture_dette_exp"] < 1.15:
+            red_flags_auto.append(
+                f"Bancabilité fragile : couverture de la dette ({calc['couverture_dette_exp']:.2f}x l'annuité de {calc['annuite_dette_ke']:.0f} k€) insuffisante après retraitement."
+            )
+        elif calc["couverture_dette_exp"] < 1.45:
+            vigilances_auto.append(
+                f"Couverture de la dette resserrée ({calc['couverture_dette_exp']:.2f}x) : surveiller la capacité de remboursement en cas d'aléa."
+            )
+
+    # Contrôle rendement / sortie investisseur privé
+    if float(dossier.get("apport_investisseurs_ke", 0.0)) > 0 and str(dossier.get("typologie", "PME")) == "PME":
+        if calc["multiple_inv"] < 1.2:
+            red_flags_auto.append(
+                f"Rendement investisseur insuffisant à {calc['horizon_sortie_ans']} ans ({calc['multiple_inv']:.2f}x / TRI {calc['tri_estime_pct']:.1f} %) : risque de blocage de l'entrée en capital."
+            )
+        elif calc["tri_estime_pct"] < 12.0:
+            vigilances_auto.append(
+                f"TRI estimé modéré ({calc['tri_estime_pct']:.1f} % sur {calc['horizon_sortie_ans']} ans) au regard du risque en fonds propres."
+            )
+
     if calc["ecart_financement_bp"] < -0.5:
         red_flags_auto.append(
             f"Plan de financement déséquilibré : il manque {abs(calc['ecart_financement_bp']):.0f} k€ de ressources dès le BP initial."
@@ -739,9 +833,9 @@ def evaluer_bm_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
             "detail": "Aucun Red Flag bloquant" if nb_rf_total == 0 else f"{nb_rf_total} Red Flag(s) détecté(s)",
         },
         {
-            "libelle": "EBE retraité positif et plan de financement équilibré",
-            "validee": calc["ebe_exp_ke"] > 0 and calc["ecart_financement_exp"] >= -0.5,
-            "detail": f"EBE retraité A3 : {calc['ebe_exp_ke']:.0f} k€ ({calc['ebe_exp_pct']:.1f} %) | Solde financement : {calc['ecart_financement_exp']:+.0f} k€",
+            "libelle": "EBE retraité positif, service de la dette couvert et financement bouclé",
+            "validee": calc["ebe_exp_ke"] > 0 and calc["couverture_dette_exp"] >= 1.15 and calc["ecart_financement_exp"] >= -0.5,
+            "detail": f"EBE retraité A3 : {calc['ebe_exp_ke']:.0f} k€ | Couverture dette : {calc['couverture_dette_exp']:.2f}x | Solde financement : {calc['ecart_financement_exp']:+.0f} k€",
         },
         {
             "libelle": "Pièces justificatives (devis, baux, carnet, historiques) validées",
@@ -796,6 +890,13 @@ def evaluer_bm_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     secteur_nom = dossier.get("secteur", "")
+    bancabilite_ligne = (
+        f"- Bancabilité & Rendement : annuité dette estimée à {calc['annuite_dette_ke']:.0f} k€/an "
+        f"(couverture par EBE retraité : {calc['couverture_dette_exp']:.2f}x ; garanties : {dossier.get('garanties_banque', 'à préciser')}). "
+        f"Post-money à l'entrée (T0) : {calc['post_money']:.0f} k€ (part investisseur : {calc['part_investisseur_pct']:.2f} %) ; "
+        f"à horizon {calc['horizon_sortie_ans']} ans, valeur de sortie prudente estimée à {calc['valo_sortie_ke']:.0f} k€ "
+        f"(multiple {calc['multiple_inv']:.2f}x, TRI estimé {calc['tri_estime_pct']:.1f} %)."
+    )
     diag_defaut = (
         f"- Secteur de référence : {secteur_nom} (NAF {dossier.get('code_naf', '')}).\n"
         f"- Chiffre d'affaires & Capacités : CA projeté à horizon A3 de {calc['ca_a3']:.0f} k€ "
@@ -806,14 +907,15 @@ def evaluer_bm_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         f"- Rentabilité & Point mort : EBE affiché de {calc['ebe_bp_ke']:.0f} k€ ({calc['ebe_bp_pct']:.1f} %) contre un EBE retraité expert "
         f"de {calc['ebe_exp_ke']:.0f} k€ ({calc['ebe_exp_pct']:.1f} %). Point mort estimé à {calc['point_mort_bp_ke']:.0f} k€.\n"
         f"- BFR & Financement : BFR retraité à {calc['bfr_exp_ke']:.0f} k€ (contre {calc['bfr_bp_ke']:.0f} k€ affiché) ; "
-        f"solde Emplois/Ressources retraité de {calc['ecart_financement_exp']:+.0f} k€."
+        f"solde Emplois/Ressources retraité de {calc['ecart_financement_exp']:+.0f} k€.\n"
+        f"{bancabilite_ligne}"
     )
 
     lignes_recos = []
     if red_flags_auto:
         lignes_recos.append(
-            f"- [Correction impérative du BP] Lever les {len(red_flags_auto)} écart(s) majeur(s) hors normes sectorielles avant engagement "
-            f"| À court terme si non suivi : dérapage rapide de la marge ou impasse de trésorerie "
+            f"- [Correction impérative du BP] Lever les {len(red_flags_auto)} écart(s) majeur(s) / alerte(s) de bancabilité ou rendement avant engagement "
+            f"| À court terme si non suivi : dérapage rapide de la marge, impasse de trésorerie ou blocage du tour de table "
             f"| Pour l'avis expert : maintien d'une réserve bloquante en amont du comité."
         )
     if calc["ecart_financement_exp"] < 0:
@@ -824,12 +926,12 @@ def evaluer_bm_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         )
     if not preuves_ok:
         lignes_recos.append(
-            "- [Socle probatoire] Obtenir les pièces datées (baux/conventions SCI, devis CapEx, grille salariale chargée, carnet/commandes) "
+            "- [Socle probatoire] Obtenir les pièces datées (baux/conventions SCI, devis CapEx, grille salariale chargée, carnet/commandes, pacte/garanties) "
             "| À court terme si non suivi : fragilité des hypothèses d'exploitation "
             "| Pour l'avis expert : différé de validation définitive."
         )
     lignes_recos.append(
-        "- [Pilotage mensuel] Instaurer un suivi mensuel du point mort, du coût d'acquisition, de la masse salariale (% CA) et du BFR réel "
+        "- [Pilotage mensuel] Instaurer un suivi mensuel du point mort, du coût d'acquisition, de la masse salariale (% CA), de la couverture de dette et du BFR réel "
         "| À court terme si non suivi : détection tardive d'un effet ciseau "
         "| Pour l'avis expert : clause de reporting trimestriel recommandée."
     )
@@ -847,7 +949,7 @@ def evaluer_bm_complet(dossier: Dict[str, Any]) -> Dict[str, Any]:
         f"Orientation d'avis expert : « {statut} » — Note pondérée : {score_pondere:.1f}/100 "
         f"({ecart_seuil:+.1f} pt face au seuil positif de {SEUIL_POSITIF:.0f}/100).\n"
         f"Précision méthodologique : {explication_note}\n\n"
-        f"1. Diagnostic de réalisme sectoriel et économique :\n{diag_retenu}\n\n"
+        f"1. Diagnostic de réalisme sectoriel, bancabilité et rendement :\n{diag_retenu}\n\n"
         f"2. Red Flags relevés : {rf_texte}\n"
         f"3. Points de vigilance : {vig_texte}\n\n"
         f"4. Recommandations et conséquences pour l'avis expert :\n{recos_retenues}\n\n"
@@ -1001,6 +1103,13 @@ def build_excel_bm(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> bytes:
         "EBE A3 Retraité (k€)": calc["ebe_exp_ke"],
         "BFR Retraité (k€)": calc["bfr_exp_ke"],
         "Solde Financement Retraité (k€)": calc["ecart_financement_exp"],
+        "Annuité dette estimée (k€/an)": calc["annuite_dette_ke"],
+        "Couverture dette EBE retraité": calc["couverture_dette_exp"],
+        "Post-Money entrée T0 (k€)": calc["post_money"],
+        "Horizon sortie (ans)": calc["horizon_sortie_ans"],
+        "Valeur sortie estimée (k€)": calc["valo_sortie_ke"],
+        "Multiple investisseur (x)": calc["multiple_inv"],
+        "TRI estimé (%)": calc["tri_estime_pct"],
     }])
     df_controles = pd.DataFrame(bilan["controles"])
     df_avis = pd.DataFrame([{
@@ -1067,9 +1176,9 @@ def build_tbi_ru_bm_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
 <body>
   <div class="header">
     <div>
-      <div class="brand">{html.escape(NOM_SOLUTION)} • TBI-RU RÉALISME SECTORIEL &amp; COHÉRENCE DU BP</div>
+      <div class="brand">{html.escape(NOM_SOLUTION)} • TBI-RU RÉALISME SECTORIEL, BANCABILITÉ &amp; RENDEMENT</div>
       <h1>{nom} <span style="font-weight:400; color:#dbeafe;">({typo} • {secteur})</span></h1>
-      <div style="color:#dbeafe;">NAF : <strong>{naf}</strong> • CA A3 BP : <strong>{calc['ca_a3']:.0f} k€</strong> vs Retraité : <strong>{calc['ca_exp_a3']:.0f} k€</strong> • EBE Retraité : <strong>{calc['ebe_exp_ke']:.0f} k€ ({calc['ebe_exp_pct']:.1f}%)</strong></div>
+      <div style="color:#dbeafe;">NAF : <strong>{naf}</strong> • Couverture dette : <strong>{calc['couverture_dette_exp']:.2f}x</strong> • Sortie {calc['horizon_sortie_ans']}a : <strong>{calc['valo_sortie_ke']:.0f} k€ ({calc['multiple_inv']:.2f}x / TRI {calc['tri_estime_pct']:.1f}%)</strong></div>
     </div>
     <div class="badge">
       <div class="score-big">{bilan['score_pondere']:.1f} / 100</div>
@@ -1086,15 +1195,15 @@ def build_tbi_ru_bm_html(dossier: Dict[str, Any], bilan: Dict[str, Any]) -> str:
       {radar_svg}
     </div>
     <div class="box">
-      <h2>Conditions cumulatives &amp; Comparatif A3</h2>
+      <h2>Conditions cumulatives &amp; Repères Financement</h2>
       <ul>{conds_html}</ul>
       <table style="margin-top:10px;">
-        <thead><tr><th>Indicateur A3</th><th>BP Porteur</th><th>Retraité Expert</th></tr></thead>
+        <thead><tr><th>Indicateur</th><th>BP / Entrée T0</th><th>Retraité / Horizon {calc['horizon_sortie_ans']}a</th></tr></thead>
         <tbody>
-          <tr><td>Chiffre d'affaires</td><td>{calc['ca_a3']:.0f} k€</td><td>{calc['ca_exp_a3']:.0f} k€</td></tr>
-          <tr><td>EBE / EBITDA</td><td>{calc['ebe_bp_ke']:.0f} k€ ({calc['ebe_bp_pct']:.1f}%)</td><td>{calc['ebe_exp_ke']:.0f} k€ ({calc['ebe_exp_pct']:.1f}%)</td></tr>
-          <tr><td>Résultat Net</td><td>{calc['rn_bp_ke']:.0f} k€</td><td>{calc['rn_exp_ke']:.0f} k€</td></tr>
-          <tr><td>BFR estimé</td><td>{calc['bfr_bp_ke']:.0f} k€</td><td>{calc['bfr_exp_ke']:.0f} k€</td></tr>
+          <tr><td>Chiffre d'affaires A3</td><td>{calc['ca_a3']:.0f} k€</td><td>{calc['ca_exp_a3']:.0f} k€</td></tr>
+          <tr><td>EBE / EBITDA A3</td><td>{calc['ebe_bp_ke']:.0f} k€ ({calc['ebe_bp_pct']:.1f}%)</td><td>{calc['ebe_exp_ke']:.0f} k€ ({calc['ebe_exp_pct']:.1f}%)</td></tr>
+          <tr><td>Service de la dette / Couverture</td><td>Annuité {calc['annuite_dette_ke']:.0f} k€/an</td><td>Couverture {calc['couverture_dette_exp']:.2f}x</td></tr>
+          <tr><td>Valorisation (Entrée T0 vs Sortie)</td><td>Post-money {calc['post_money']:.0f} k€</td><td>Sortie {calc['valo_sortie_ke']:.0f} k€ ({calc['multiple_inv']:.2f}x)</td></tr>
           <tr><td>Solde Financement</td><td>{calc['ecart_financement_bp']:+.0f} k€</td><td>{calc['ecart_financement_exp']:+.0f} k€</td></tr>
         </tbody>
       </table>
@@ -1208,6 +1317,13 @@ def render_sidebar() -> str:
                     "quasi_fp_cdc_ke": 50.0,
                     "dette_bancaire_ke": 50.0,
                     "valo_pre_money_ke": 800.0,
+                    "dette_duree_ans": 7,
+                    "taux_dette_pct": 4.5,
+                    "garanties_banque": "Garanties / sûretés à préciser",
+                    "horizon_sortie_ans": 5,
+                    "multiple_sortie_ebe": 6.0,
+                    "rendement_annuel_pct": 3.0,
+                    "mecanisme_rendement_sortie": "Cession / rachat à horizon + dividendes conditionnés",
                     "decote_ca_expert_pct": 8.0,
                     "recalage_achats_pts": 0.0,
                     "recalage_mo_pts": 0.0,
@@ -1247,8 +1363,9 @@ def render_portefeuille() -> None:
             "Typologie": d["typologie"],
             "Secteur": d["secteur"],
             "CA A3 BP (k€)": c["ca_a3"],
-            "EBE BP (%)": c["ebe_bp_pct"],
             "EBE Retraité (%)": c["ebe_exp_pct"],
+            "Couverture dette": f"{c['couverture_dette_exp']:.2f}x",
+            "TRI estimé (%)": f"{c['tri_estime_pct']:.1f}%",
             "Red Flags": b["nb_rf_total"],
             "Note pondérée (/100)": b["score_pondere"],
             "Avis expert": b["statut"],
@@ -1263,7 +1380,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
     t1, t2, t3, t4, t5 = st.tabs([
         "1. Secteur, Offre & Volumes",
         "2. Coûts : Achats, MO, Immo, FG",
-        "3. BFR, Financement & Capital",
+        "3. Financement, Banques & Rendement",
         "4. Crash-Test Sectoriel & Retraitements",
         "5. Synthèse, Radar & Avis Expert",
     ])
@@ -1345,7 +1462,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
         k4.metric("EBE BP A3", f"{calc_c['ebe_bp_ke']:.0f} k€ ({calc_c['ebe_bp_pct']:.1f}%)", f"Point mort : {calc_c['point_mort_bp_ke']:.0f} k€")
 
     with t3:
-        st.subheader("BFR, Équilibre Emplois / Ressources & Table de Capitalisation")
+        st.subheader("BFR, Équilibre Emplois / Ressources, Bancabilité & Rendement Investisseur")
         normes = REFERENTIEL_SECTEURS[dossier["secteur"]]
         col_f1, col_f2, col_f3 = st.columns(3)
         with col_f1:
@@ -1360,21 +1477,58 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
         with col_f2:
             st.markdown("**Ressources mobilisées (k€)**")
             dossier["apport_fondateurs_ke"] = st.number_input("Apport numéraire fondateurs / associés (k€)", min_value=0.0, value=float(dossier["apport_fondateurs_ke"]), step=10.0, key=f"apf_{dossier['id']}")
-            dossier["apport_investisseurs_ke"] = st.number_input("Entrée au capital investisseurs (k€)", min_value=0.0, value=float(dossier["apport_investisseurs_ke"]), step=25.0, key=f"api_{dossier['id']}")
+            dossier["apport_investisseurs_ke"] = st.number_input("Entrée au capital investisseurs privés (k€)", min_value=0.0, value=float(dossier["apport_investisseurs_ke"]), step=25.0, key=f"api_{dossier['id']}")
             dossier["quasi_fp_cdc_ke"] = st.number_input("Quasi-fonds propres (CCA, OC, Titres participatifs/asso) (k€)", min_value=0.0, value=float(dossier["quasi_fp_cdc_ke"]), step=25.0, key=f"qfp_{dossier['id']}")
             dossier["dette_bancaire_ke"] = st.number_input("Dette bancaire moyen/long terme (k€)", min_value=0.0, value=float(dossier["dette_bancaire_ke"]), step=25.0, key=f"dbt_{dossier['id']}")
         with col_f3:
-            st.markdown("**Valorisation & Preuves**")
-            dossier["valo_pre_money_ke"] = st.number_input("Valorisation Pré-Money proposée (k€)", min_value=0.0, value=float(dossier["valo_pre_money_ke"]), step=50.0, key=f"vpm_{dossier['id']}")
+            st.markdown("**Entrée au capital (T0) & Preuves**")
+            dossier["valo_pre_money_ke"] = st.number_input("Valorisation Pré-Money à l'entrée (k€)", min_value=0.0, value=float(dossier["valo_pre_money_ke"]), step=50.0, key=f"vpm_{dossier['id']}")
             dossier["preuves_validees"] = st.checkbox(
                 "Pièces justificatives datées validées (devis, baux, carnet, comptes)",
                 value=bool(dossier["preuves_validees"]),
                 key=f"prv_{dossier['id']}",
             )
             calc_f = calculer_bp_et_retraitements(dossier)
-            st.metric("Valorisation Post-Money", f"{calc_f['post_money']:.0f} k€")
+            st.metric("Post-Money à l'entrée (T0)", f"{calc_f['post_money']:.0f} k€", "Photo à l'entrée")
             st.metric("Quote-part investisseur exacte", f"{calc_f['part_investisseur_pct']:.2f} %")
             st.metric("Solde Emplois/Ressources (BP)", f"{calc_f['ecart_financement_bp']:+.0f} k€")
+
+        st.divider()
+        st.markdown("#### Sécurité des prêteurs (Banques) & Rendement des investisseurs privés (Sortie / Flux)")
+        b_col1, b_col2 = st.columns(2)
+        with b_col1:
+            st.markdown("**Côté Banques : remboursement & garanties**")
+            c_d1, c_d2 = st.columns(2)
+            with c_d1:
+                dossier["dette_duree_ans"] = st.number_input("Durée de remboursement (ans)", 1, 20, int(dossier.get("dette_duree_ans", 7)), 1, key=f"dd_{dossier['id']}")
+            with c_d2:
+                dossier["taux_dette_pct"] = st.number_input("Taux d'intérêt annuel estimé (%)", 0.0, 15.0, float(dossier.get("taux_dette_pct", 4.5)), 0.25, key=f"td_{dossier['id']}")
+            dossier["garanties_banque"] = st.text_input(
+                "Garanties / sûretés / rang de créance identifiés",
+                value=str(dossier.get("garanties_banque", "")),
+                key=f"gb_{dossier['id']}",
+            )
+            calc_b = calculer_bp_et_retraitements(dossier)
+            st.metric("Annuité dette estimée", f"{calc_b['annuite_dette_ke']:.0f} k€/an")
+            st.metric("Couverture par EBE retraité", f"{calc_b['couverture_dette_exp']:.2f}x", "Cible ≥ 1,25x")
+
+        with b_col2:
+            st.markdown("**Côté Investisseurs privés : horizon de sortie, multiple & TRI**")
+            c_i1, c_i2, c_i3 = st.columns(3)
+            with c_i1:
+                dossier["horizon_sortie_ans"] = st.number_input("Horizon de sortie (ans)", 1, 12, int(dossier.get("horizon_sortie_ans", 5)), 1, key=f"hs_{dossier['id']}")
+            with c_i2:
+                dossier["multiple_sortie_ebe"] = st.number_input("Multiple prudent EBE sortie (x)", 1.0, 15.0, float(dossier.get("multiple_sortie_ebe", 6.0)), 0.5, key=f"me_{dossier['id']}")
+            with c_i3:
+                dossier["rendement_annuel_pct"] = st.number_input("Dividende annuel estimé (%)", 0.0, 20.0, float(dossier.get("rendement_annuel_pct", 3.0)), 0.5, key=f"ra_{dossier['id']}")
+            dossier["mecanisme_rendement_sortie"] = st.text_input(
+                "Scénario de sortie & clauses de protection / rendement",
+                value=str(dossier.get("mecanisme_rendement_sortie", "")),
+                key=f"mr_{dossier['id']}",
+            )
+            calc_i = calculer_bp_et_retraitements(dossier)
+            st.metric(f"Valeur de sortie estimée ({calc_i['horizon_sortie_ans']}a)", f"{calc_i['valo_sortie_ke']:.0f} k€", f"Part inv. : {calc_i['valeur_part_sortie_ke']:.0f} k€")
+            st.metric("Multiple / TRI estimé investisseur", f"{calc_i['multiple_inv']:.2f}x", f"TRI : {calc_i['tri_estime_pct']:.1f} %/an")
 
     with t4:
         st.subheader(f"Crash-Test de Réalisme Sectoriel — {dossier['secteur']}")
@@ -1401,7 +1555,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
             dossier["nb_vigilances_manuelles"] = st.number_input("Points de vigilance additionnels", 0, 10, int(dossier["nb_vigilances_manuelles"]), 1, key=f"vgm_{dossier['id']}")
 
         calc_after = calculer_bp_et_retraitements(dossier)
-        st.markdown("#### Impact immédiat du retraitement expert (Horizon A3)")
+        st.markdown("#### Impact immédiat du retraitement expert (Horizon A3 & Sortie)")
         comp_df = pd.DataFrame([
             {"Indicateur": "Chiffre d'affaires A3 (k€)", "BP Porteur": calc_after["ca_a3"], "BP Retraité Expert": calc_after["ca_exp_a3"], "Écart": round(calc_after["ca_exp_a3"] - calc_after["ca_a3"], 1)},
             {"Indicateur": "EBE / EBITDA A3 (k€)", "BP Porteur": calc_after["ebe_bp_ke"], "BP Retraité Expert": calc_after["ebe_exp_ke"], "Écart": round(calc_after["ebe_exp_ke"] - calc_after["ebe_bp_ke"], 1)},
@@ -1455,7 +1609,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
         dossier["diagnostic_editable"] = st.text_area(
             "Diagnostic opérationnel et sectoriel du Business Model",
             value=str(dossier["diagnostic_editable"]),
-            height=165,
+            height=175,
             key=f"txt_d_{dossier['id']}",
         )
 
@@ -1468,7 +1622,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
         dossier["recommandations_editables"] = st.text_area(
             "Recommandations et conséquences (à court terme et pour l'avis expert)",
             value=str(dossier["recommandations_editables"]),
-            height=145,
+            height=150,
             key=f"txt_r_{dossier['id']}",
         )
 
@@ -1482,7 +1636,7 @@ def render_audit_bm(dossier: Dict[str, Any]) -> None:
         dossier["avis_editable"] = st.text_area(
             "Avis expert complet",
             value=str(dossier["avis_editable"]),
-            height=260,
+            height=270,
             key=f"txt_a_{dossier['id']}",
         )
 
